@@ -1,7 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:skeletonizer/skeletonizer.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -56,6 +61,7 @@ class _WorkPermitDetailsScreenState extends State<WorkPermitDetailsScreen> {
     final slug = widget.item.slug;
     final shareUrl = 'https://bideshgami.com/work-permits/$slug';
     final shareText = 'Check out this work permit: $title in $country. Price: BDT ${widget.item.customerPrice}. Learn more at: $shareUrl';
+    final imageUrl = _details?.image.isNotEmpty == true ? _details!.image : widget.item.image;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -142,7 +148,34 @@ class _WorkPermitDetailsScreenState extends State<WorkPermitDetailsScreen> {
               ),
               const SizedBox(height: 20),
               const Divider(color: _outline, height: 1),
-              const SizedBox(height: 16),
+              const SizedBox(height: 8),
+              // Share with Image — uses platform native share sheet
+              if (imageUrl.isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.image_rounded, color: _brandBlue),
+                  title: const Text('Share with Image', style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text('Opens native share sheet with image', style: TextStyle(fontSize: 12)),
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await _shareWithImage(
+                      imageUrl: imageUrl,
+                      shareText: shareText,
+                      shareUrl: shareUrl,
+                    );
+                  },
+                ),
+              // Share text only via native share sheet
+              ListTile(
+                leading: const Icon(Icons.share_rounded, color: _brandBlue),
+                title: const Text('Share Link', style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text('Opens native share sheet', style: TextStyle(fontSize: 12)),
+                onTap: () async {
+                  Navigator.pop(context);
+                  await SharePlus.instance.share(
+                    ShareParams(text: shareText),
+                  );
+                },
+              ),
               ListTile(
                 leading: const Icon(Icons.copy_rounded, color: _brandBlue),
                 title: const Text('Copy Link', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -162,6 +195,76 @@ class _WorkPermitDetailsScreenState extends State<WorkPermitDetailsScreen> {
         );
       },
     );
+  }
+
+  Future<void> _shareWithImage({
+    required String imageUrl,
+    required String shareText,
+    required String shareUrl,
+  }) async {
+    try {
+      // Show loading indicator
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Row(
+            children: [
+              SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+              ),
+              SizedBox(width: 12),
+              Text('Preparing image...'),
+            ],
+          ),
+          duration: Duration(seconds: 10),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+
+      // Download image bytes
+      final response = await http.get(Uri.parse(imageUrl));
+      if (response.statusCode != 200) {
+        throw Exception('Failed to download image: ${response.statusCode}');
+      }
+
+      // Save to temp file
+      final tempDir = await getTemporaryDirectory();
+      final ext = imageUrl.contains('.png') ? 'png' : 'jpg';
+      final file = File('${tempDir.path}/wp_share_image.$ext');
+      await file.writeAsBytes(response.bodyBytes);
+
+      // Dismiss loading snackbar
+      if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
+
+      // Share with image using share_plus
+      await SharePlus.instance.share(
+        ShareParams(
+          text: shareText,
+          files: [XFile(file.path)],
+        ),
+      );
+    } catch (e) {
+      debugPrint('Error sharing with image: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Could not share image. Sharing link only.'),
+            behavior: SnackBarBehavior.floating,
+            action: SnackBarAction(
+              label: 'Share Link',
+              onPressed: () async {
+                await SharePlus.instance.share(
+                  ShareParams(text: shareText),
+                );
+              },
+            ),
+          ),
+        );
+      }
+    }
   }
 
   Widget _shareOption({
@@ -1369,20 +1472,46 @@ class _WorkPermitDetailsScreenState extends State<WorkPermitDetailsScreen> {
                   icon: const FaIcon(FontAwesomeIcons.commentDots, size: 18),
                   semanticLabel: _tr('Chat', 'চ্যাট'),
                   onPressed: () async {
+                    debugPrint('╔══════════════════════════════════════════════════════');
+                    debugPrint('║ [DETAILS] Chat button tapped');
+                    debugPrint('║  _isLoggedIn      = $_isLoggedIn');
+                    debugPrint('║  _details loaded? = ${_details != null}');
+                    debugPrint('║  workPermitId     = ${_details?.id ?? widget.item.id}');
+                    debugPrint('║  title            = ${_details?.title ?? widget.item.title}');
+                    debugPrint('║  slug             = ${_details?.slug ?? widget.item.slug}');
+                    debugPrint('╠══════════════════════════════════════════════════════');
+
                     if (!_isLoggedIn) {
+                      debugPrint('║  ⛔ User not logged in — aborting chat');
+                      debugPrint('╚══════════════════════════════════════════════════════');
                       _showMessage(context, _tr('Please login first', 'দয়া করে আগে লগইন করুন'));
                       return;
                     }
                     final service = ChatService();
+                    debugPrint('║  Calling createConversation...');
                     final chat = await service.createConversation(
-                        workPermitId: _details?.id.toString() ?? widget.item.id.toString());
+                      workPermitId: _details?.id.toString() ?? widget.item.id.toString(),
+                      receiverRole: "CALL_CENTER",
+                    );
                     if (chat != null && mounted) {
+                       final title = _details?.title ?? widget.item.title;
+                       final slug = _details?.slug ?? widget.item.slug;
+                       final initialMessage = "Hi, I need help with my work permit: $title\n🔗 https://bideshgami.com/work-permit/$slug";
+                       debugPrint('║  ✅ Conversation created: id=${chat.id}');
+                       debugPrint('║  Navigating to ChatConversationScreen');
+                       debugPrint('║  initialMessage = $initialMessage');
+                       debugPrint('╚══════════════════════════════════════════════════════');
                        Navigator.of(context).push(
                          MaterialPageRoute(
-                           builder: (_) => ChatConversationScreen(chat: chat),
+                           builder: (_) => ChatConversationScreen(
+                             chat: chat,
+                             initialMessage: initialMessage,
+                           ),
                          ),
                        );
                     } else if (mounted) {
+                       debugPrint('║  ❌ createConversation returned null — showing error');
+                       debugPrint('╚══════════════════════════════════════════════════════');
                        _showMessage(context, _tr('Failed to start chat', 'চ্যাট শুরু করতে ব্যর্থ'));
                     }
                   },

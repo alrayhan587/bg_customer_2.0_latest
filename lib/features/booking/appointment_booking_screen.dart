@@ -174,9 +174,7 @@ class _AppointmentBookingScreenState extends State<AppointmentBookingScreen> {
 
         // workPermitSlug is the human-readable ID like "WP-001".
         // Prefer slug when available, fall back to numeric workPermitId.
-        final postId = dto.workPermitSlug.isNotEmpty
-            ? dto.workPermitSlug.toUpperCase()
-            : (dto.workPermitId > 0 ? dto.workPermitId.toString() : 'N/A');
+        final postId = dto.workPermitId > 0 ? 'WP-${dto.workPermitId}' : 'N/A';
 
         return AppointmentBookingItem(
           postId: postId,
